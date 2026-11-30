@@ -33,6 +33,7 @@ import { TaskService } from './services/TaskService.js';
 import { SettingsService } from './services/SettingsService.js';
 import { FileSystemManager } from './services/FileSystemManager.js';
 import { LoginLimiter } from './utils/loginLimiter.js';
+import { registerSessionHook } from './utils/sessionCookie.js';
 import logger from './utils/logger.js';
 
 // Augment Fastify types to support sessionId
@@ -203,38 +204,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     const fsManager = new FileSystemManager();
 
     // --- SESSION AUTO-MANAGEMENT HOOK ---
-    app.addHook('onRequest', async (request, reply) => {
-      // Игнорируем статику и системные пути
-      if (request.url.startsWith('/assets') || request.url.includes('.')) return;
-
-      let sessionId = request.cookies.sessionId;
-
-      // Проверяем, существует ли сессия в базе
-      let session = sessionId ? await chatManager.getSession(sessionId) : null;
-
-      if (!session) {
-        // Если сессии нет, пытаемся взять последнюю или создаем новую
-        const lastSession = await chatManager.getLastSession();
-        if (lastSession) {
-          sessionId = lastSession.id;
-        } else {
-          sessionId = 'session_' + crypto.randomUUID();
-          await chatManager.createSession(sessionId);
-        }
-
-        // Устанавливаем куку, так как мы её изменили/создали
-        reply.setCookie('sessionId', sessionId!, {
-          path: '/',
-          maxAge: 86400000,
-          httpOnly: true,
-          sameSite: 'lax',
-          secure: config.ENV === 'production'
-        });
-      }
-
-      // Приклеиваем к запросу для использования в роутах
-      request.sessionId = sessionId!;
-    });
+    registerSessionHook(app, chatManager);
 
     // Register hook for graceful shutdown
     app.addHook('onClose', async () => {

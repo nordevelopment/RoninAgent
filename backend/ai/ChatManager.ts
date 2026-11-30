@@ -707,6 +707,9 @@ Title:`;
    * @param sessionId - session ID
    */
   async deleteSession(sessionId: string): Promise<number> {
+    if (sessionId === 'global') {
+      throw new Error('Cannot delete the global system session');
+    }
     if (this.activeAbortControllers.has(sessionId)) {
       throw new Error('Stop the active run before deleting this session');
     }

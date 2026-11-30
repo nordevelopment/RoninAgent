@@ -18,6 +18,7 @@ import { FileSystemManager, UploadedFileInfo } from './services/FileSystemManage
 import { sessionWorkspace } from './services/SessionWorkspace.js';
 import { pickLocalFolder } from './services/FolderPicker.js';
 import { openRouterService } from './services/OpenRouterService.js';
+import { getSessionCookieOptions, isWebSessionId } from './utils/sessionCookie.js';
 
 export type { UploadedFileInfo };
 
@@ -389,7 +390,7 @@ export async function registerRoutes(
 
   // Stop active AI chat generation
   app.post('/api/chat/stop', async (request: FastifyRequest<{ Body: { sessionId?: string } }>, reply: FastifyReply) => {
-    const sessionId = request.body?.sessionId || request.sessionId;
+    const sessionId = isWebSessionId(request.body?.sessionId) ? request.body.sessionId : request.sessionId;
     const stopped = chatManager.stopSession(sessionId);
     return reply.send({
       success: true,
@@ -404,7 +405,7 @@ export async function registerRoutes(
   });
 
   app.post('/api/chat/get_history', async (request: FastifyRequest<{ Body: ChatRequestBody }>, reply: FastifyReply) => {
-    const sessionId = request.body.sessionId || request.sessionId;
+    const sessionId = isWebSessionId(request.body?.sessionId) ? request.body.sessionId : request.sessionId;
     //request.log.info({ sessionId }, 'Get history request');
     const history = await chatManager.getHistory(sessionId);
     return reply.send({ history });
@@ -412,7 +413,7 @@ export async function registerRoutes(
 
   // route clear chat history
   app.post('/api/chat/clear_history', async (request: FastifyRequest<{ Body: ClearHistoryRequestBody }>, reply: FastifyReply) => {
-    const sessionId = request.body.sessionId || request.sessionId;
+    const sessionId = isWebSessionId(request.body?.sessionId) ? request.body.sessionId : request.sessionId;
     await chatManager.clearHistory(sessionId);
     return reply.send({ success: true, message: 'Chat history cleared' });
   });
@@ -433,13 +434,7 @@ export async function registerRoutes(
     const sessionId = 'session_' + crypto.randomUUID();
     await chatManager.createSession(sessionId, agentId);
 
-    reply.setCookie('sessionId', sessionId, {
-      path: '/',
-      maxAge: 86400000,
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.ENV === 'production'
-    });
+    reply.setCookie('sessionId', sessionId, getSessionCookieOptions());
 
     return reply.send({ success: true, sessionId });
   });
@@ -452,20 +447,17 @@ export async function registerRoutes(
 
   // Switch to existing session
   app.post('/api/sessions/switch', async (request: FastifyRequest<{ Body: { sessionId: string } }>, reply: FastifyReply) => {
-    const { sessionId } = request.body;
+    const { sessionId } = request.body || {};
+    if (!isWebSessionId(sessionId)) {
+      return reply.status(400).send({ success: false, message: 'Invalid session ID' });
+    }
 
     const session = await chatManager.getSession(sessionId);
     if (!session) {
       return reply.status(404).send({ success: false, message: 'Session not found' });
     }
 
-    reply.setCookie('sessionId', sessionId, {
-      path: '/',
-      maxAge: 86400000,
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.ENV === 'production'
-    });
+    reply.setCookie('sessionId', sessionId, getSessionCookieOptions());
 
     return reply.send({ success: true, sessionId, agentId: session.agent_id || 'main_agent' });
   });
@@ -473,6 +465,9 @@ export async function registerRoutes(
   // Delete session
   app.delete('/api/sessions/:id', async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
     const { id } = request.params;
+    if (!isWebSessionId(id)) {
+      return reply.status(400).send({ success: false, message: 'Invalid session ID' });
+    }
     try {
       const deleted = await chatManager.deleteSession(id);
       if (!deleted) return reply.status(404).send({ message: 'Session not found' });
@@ -487,6 +482,9 @@ export async function registerRoutes(
   // Update session title
   app.put('/api/sessions/:id/title', async (request: FastifyRequest<{ Params: { id: string }, Body: { title: string } }>, reply: FastifyReply) => {
     const { id } = request.params;
+    if (!isWebSessionId(id)) {
+      return reply.status(400).send({ success: false, message: 'Invalid session ID' });
+    }
     const { title } = request.body;
     if (!title || typeof title !== 'string' || title.trim().length === 0) {
       return reply.status(400).send({ success: false, message: 'Invalid title' });
